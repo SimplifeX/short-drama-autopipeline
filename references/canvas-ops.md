@@ -56,22 +56,25 @@
 3. **区域三｜右侧旧版归档区（或即时清理废节点）**
    - 被优化首帧或重出精修版替换的初版节点**同行靠右收纳**保留追溯，或按用户偏好直接删除；**报错废节点与空节点必须随手清理**，保证全画布零重叠、零报错残渣。
 
-## 图/视双线并行调度
+## 图/视双线并行与阶段预览调度
 
 生图与视频推理不共享阻塞队列，**严禁干等全部首帧出完才提交第一条视频**：
 - Stage 3/4 首批（≥3 镜）首帧验收固化后，立即按并发上限（默认 3）推入 Stage 5 H3 视频队列，同时继续生成剩余分镜首帧；
-- 视频队列采用**「完成 1 条 → 立刻收片校验 → 立即补位 1 条」**滚动推进，缩短整体交付耗时 40% 以上。
+- 视频队列采用**「完成 1 条 → 立刻收片校验 → 立即补位 1 条」**滚动推进，缩短整体交付耗时 40% 以上；
+- **长片阶段预览**：超过 10 镜的多镜头项目，首批核心镜头（如前 8–10 镜）落盘后即顺手合成一版**抢先预览版**发给用户把关方向，同时继续跑余下镜头。
 
 ## 已知坑与判真规则
 
 1. **连线扇出上限（`config.limits.fanout`，默认 4）与防空副本铁律**：同一 image 节点连到第 5 个 config 时静默拒绝（返回 200 但连线不存在）。解法：`add_node` 建副本 image 节点分担连线时，**必须完整复制原资产节点的 `storageKey`、`content`（当前有效 blob URL）与 `images` 完整元数据**（只填 `storageKey` 会被画布识别为空节点导致后续分镜彻底丢失参考！），建完立即查节点确保 0 空节点。
    - 上传本地图片附件作参考图时，统一用 `canvas_create_attachment_nodes`，严禁自建空图片占位节点；
-   - 导入本地参考音频时，用 `canvas_create_node(nodeType="audio", filePath="<绝对路径>")`，或在 `canvas_generate_audio` 中直接传 `audioRefFilePath` 自动导入并连线。
-2. **页面刷新中断生成**：任务报「页面刷新后生成已中断，请重新生成」——多数时候服务端已完成或正在跑。**重新提交前先查节点 bytes**：`canvas_get_state` 查 image 节点 `.metadata.images[].bytes` 或 video 节点 `.metadata.bytes`，`bytes > 0` 就直接收片，不要重跑（曾误删过两条已成功的视频）。
-3. **视频轮询与拉取**：画布前端轮询/拉取超时问题已解决，生成完成后节点会自动同步为 `status: success` 并写入 `bytes`、`durationMs` 等字段；判定收片仍以 `bytes > 0` 为准。
-4. **succeeded / 失败误报**：网关已受理但画布标失败、或前端标成功但字节为 0 的情况仍需防备。判定只看 `bytes > 0` / 网关日志。
-5. **视频挂首帧三步校验**：只 `connect_nodes` 不计入 references。`canvas_generate_video` 提交时 `referenceNodeIds` 必须图片在前、文本在后，且 `prompt` 以 `@[node:<图片ID>]` 开头；提交后必须用 `canvas_get_state` 校验 video 节点的 `metadata.references` 包含 `image:<storageKey>`，并确认任务 prompt 出现 `图片1`（见 `references/h3-video.md`）。
-6. **返回体超大**：`canvas_get_state` / `apply_ops` 常超 100KB，客户端会自动落盘到工具结果目录（具体路径由宿主客户端决定，可在 `config.tools.tool_results_dir` 记录），用 `jq` / Python 按需查询，不要整读。
+   - 导入本地参考音频时，用 `canvas_create_node(nodeType="audio", filePath="<绝对路径>")`，或在 `canvas_generate_audio` 中直接传 `audioRefFilePath` 自动导入并连线；
+   - **大体积本地视频 / 4K 原图导入兜底**：若 `canvas_create_node(filePath=...)` 导入 MB 级参考视频或 4K 原图时生成空节点，不要反复空撞，直接请用户将文件拖入已打开的网页画布，再由 Agent 接管读取节点 ID 并连线。
+2. **改图通道异常时的降级路径**：若 `qwen-image-2.1` 多参考改图（`n_refs > 0`）持续报 `改图失败：` 而同渠道 `minimax-h3` 视频健康，可绕开静态首帧改图，直接将 Stage 2 的 `moss` 资产挂入 H3 `videoMode: "reference"` 直出视频（并控制并发防上游 OOM）。
+3. **页面刷新中断生成**：任务报「页面刷新后生成已中断，请重新生成」——多数时候服务端已完成或正在跑。**重新提交前先查节点 bytes**：`canvas_get_state` 查 image 节点 `.metadata.images[].bytes` 或 video 节点 `.metadata.bytes`，`bytes > 0` 就直接收片，不要重跑（曾误删过两条已成功的视频）。
+4. **视频轮询与拉取**：画布前端轮询/拉取超时问题已解决，生成完成后节点会自动同步为 `status: success` 并写入 `bytes`、`durationMs` 等字段；判定收片仍以 `bytes > 0` 为准。
+5. **succeeded / 失败误报**：网关已受理但画布标失败、或前端标成功但字节为 0 的情况仍需防备。判定只看 `bytes > 0` / 网关日志。
+6. **视频挂首帧三步校验**：只 `connect_nodes` 不计入 references。`canvas_generate_video` 提交时 `referenceNodeIds` 必须图片在前、文本在后，且 `prompt` 以 `@[node:<图片ID>]` 开头；提交后必须用 `canvas_get_state` 校验 video 节点的 `metadata.references` 包含 `image:<storageKey>`，并确认任务 prompt 出现 `图片1`（见 `references/h3-video.md`）。
+7. **返回体超大**：`canvas_get_state` / `apply_ops` 常超 100KB，客户端会自动落盘到工具结果目录（具体路径由宿主客户端决定，可在 `config.tools.tool_results_dir` 记录），用 `jq` / Python 按需查询，不要整读。
 
 ## 收片（跨平台浏览器 IndexedDB blob）
 

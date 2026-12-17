@@ -497,6 +497,8 @@ at slow speed
 at fast speed
 ```
 
+> **默认省略规则**：幅度只有 `small` / `large`，速度只有 `slow` / `fast`。需要**中等幅度**或**常规速度**时直接省略（只写运动类型即可），不要自造 `with moderate amplitude`、`at medium speed` 等非官方词；这套词表不含角度和距离，景别与构图在镜头正文中描述。
+
 ### 8.2 写成自然动作句
 
 推荐：
